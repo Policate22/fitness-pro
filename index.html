@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FitnessPro Real</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- 🔥 Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+<!-- 💳 Stripe -->
+<script src="https://js.stripe.com/v3/"></script>
+
+<!-- 📱 App Instalável -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+
+<style>
+body{background:#0a0f1f}
+.glass{background:rgba(255,255,255,.05);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.08)}
+.card:hover{transform:translateY(-4px);transition:.2s}
+.menu:hover{background:rgba(255,255,255,.1)}
+input,select{outline:none}
+</style>
+</head>
+
+<body class="text-white font-sans">
+
+<!-- LOGIN -->
+<div id="loginPage" class="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-700 to-indigo-900">
+<div class="glass p-10 rounded-3xl w-96">
+<h1 class="text-3xl font-bold text-center mb-6">🏢 FitnessPro Real</h1>
+<input id="email" class="w-full p-3 rounded-lg mb-3 text-black" placeholder="Email" value="admin@fitness.com">
+<input id="senha" type="password" class="w-full p-3 rounded-lg mb-4 text-black" placeholder="Senha" value="123456">
+<button onclick="login()" class="w-full bg-white text-indigo-800 font-bold py-3 rounded-lg">Entrar</button>
+<p id="erro" class="text-red-300 text-sm mt-3 hidden text-center">Login incorreto</p>
+</div>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden">
+<aside class="fixed w-72 h-full bg-slate-900 p-6">
+<h2 class="text-2xl font-bold mb-8">🏢 Rede Fitness</h2>
+<div class="space-y-2 text-sm">
+<div onclick="nav('dash')" class="menu p-3 rounded cursor-pointer">📊 Dashboard</div>
+<div onclick="nav('unidades')" class="menu p-3 rounded cursor-pointer">🏢 Unidades</div>
+<div onclick="nav('alunos')" class="menu p-3 rounded cursor-pointer">👥 Alunos</div>
+<div onclick="nav('planos')" class="menu p-3 rounded cursor-pointer">💳 Planos</div>
+<div onclick="nav('financeiro')" class="menu p-3 rounded cursor-pointer">💰 Financeiro</div>
+<div onclick="nav('perfil')" class="menu p-3 rounded cursor-pointer">👤 Perfil</div>
+<div onclick="logout()" class="menu p-3 rounded cursor-pointer text-red-400">🚪 Sair</div>
+</div>
+</aside>
+
+<main class="ml-72 p-10">
+<h1 id="titulo" class="text-3xl font-bold mb-8"></h1>
+<div id="view"></div>
+</main>
+</div>
+
+<script>
+/* 🔥 FIREBASE CONFIG (coloque suas chaves depois) */
+const firebaseConfig={apiKey:"SUA_CHAVE",authDomain:"SUA_CHAVE",projectId:"SUA_CHAVE"};
+firebase.initializeApp(firebaseConfig);
+const firestore=firebase.firestore();
+
+/* 💳 STRIPE */
+const stripe=Stripe("SUA_CHAVE_PUBLICA");
+
+/* DATABASE LOCAL */
+const DB={get:(k,d)=>JSON.parse(localStorage.getItem(k)||JSON.stringify(d)),set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
+
+if(!localStorage.users){
+DB.set('users',[{id:1,nome:'Administrador',email:'admin@fitness.com',senha:'123456',avatar:null}]);
+DB.set('units',[{id:1,nome:'Unidade Centro'},{id:2,nome:'Unidade Norte'}]);
+DB.set('plans',[{nome:'Mensal',valor:120},{nome:'Trimestral',valor:300},{nome:'Anual',valor:1200}]);
+DB.set('students',[]);
+DB.set('fin',[]);
+DB.set('session',null);
+}
+
+let user=null;
+
+/* LOGIN */
+function login(){
+const u=DB.get('users',[]).find(x=>x.email==email.value&&x.senha==senha.value);
+if(!u) return erro.classList.remove('hidden');
+user=u;DB.set('session',u.id);
+loginPage.classList.add('hidden');app.classList.remove('hidden');
+nav('dash');
+}
+function logout(){DB.set('session',null);location.reload()}
+
+/* NAV */
+function nav(p){
+titulo.innerText=p.toUpperCase();
+const pages={dash:dashPage,unidades:unitsPage,alunos:alunosPage,planos:plansPage,financeiro:finPage,perfil:perfilPage};
+view.innerHTML=pages[p]();
+if(p==='dash')loadDash();
+if(p==='unidades')listUnits();
+if(p==='alunos')listAlunos();
+if(p==='planos')listPlans();
+if(p==='financeiro')listFin();
+if(p==='perfil')loadPerfil();
+}
+
+/* DASH */
+function dashPage(){return `
+<div class='grid grid-cols-4 gap-6'>
+${card('Unidades',DB.get('units',[]).length)}
+${card('Alunos',DB.get('students',[]).length)}
+${card('Receita','R$ '+DB.get('fin',[]).reduce((a,b)=>a+b.valor,0))}
+${card('Planos',DB.get('plans',[]).length)}
+</div>
+<div class='glass p-6 rounded-2xl mt-8'><canvas id='graf'></canvas></div>`}
+function card(t,v){return `<div class='glass p-6 rounded-2xl card'><p>${t}</p><h3 class='text-3xl font-bold mt-2'>${v}</h3></div>`}
+function loadDash(){new Chart(graf,{type:'bar',data:{labels:['Jan','Fev','Mar','Abr','Mai'],datasets:[{label:'Faturamento',data:[1200,1900,3000,2500,4200]}]}})}
+
+/* UNIDADES */
+function unitsPage(){return `<button onclick='newUnit()' class='bg-blue-600 px-4 py-2 rounded mb-4'>+ Nova Unidade</button><div id='listU'></div>`}
+function newUnit(){let nome=prompt('Nome da unidade');if(!nome)return;let u=DB.get('units',[]);u.push({id:Date.now(),nome});DB.set('units',u);listUnits();}
+function listUnits(){listU.innerHTML=DB.get('units',[]).map(u=>`<div class='glass p-4 rounded mb-2'>🏢 ${u.nome}</div>`).join('')}
+
+/* ALUNOS */
+function alunosPage(){return `<button onclick='newAluno()' class='bg-green-600 px-4 py-2 rounded mb-4'>+ Novo Aluno</button><div id='listA'></div>`}
+function newAluno(){
+let nome=prompt('Nome do aluno'); if(!nome)return;
+let units=DB.get('units',[]);
+let u=units[Math.floor(Math.random()*units.length)];
+let plans=DB.get('plans',[]);
+let p=plans[Math.floor(Math.random()*plans.length)];
+let a=DB.get('students',[]);
+a.push({nome,unidade:u.nome,plano:p.nome});
+DB.set('students',a);
+let f=DB.get('fin',[]);
+f.push({aluno:nome,valor:p.valor});
+DB.set('fin',f);
+listAlunos();
+salvarOnline("alunos",{nome,unidade:u.nome,plano:p.nome});
+}
+function listAlunos(){listA.innerHTML=DB.get('students',[]).map(a=>`<div class='glass p-4 rounded mb-2'>👤 ${a.nome} — ${a.unidade} — ${a.plano}</div>`).join('')}
+
+/* PLANOS */
+function plansPage(){return `<button onclick='newPlan()' class='bg-purple-600 px-4 py-2 rounded mb-4'>+ Novo Plano</button><div id='listP'></div>`}
+function newPlan(){let nome=prompt('Nome');let valor=prompt('Valor');if(!nome||!valor)return;let p=DB.get('plans',[]);p.push({nome,valor:+valor});DB.set('plans',p);listPlans();}
+function listPlans(){listP.innerHTML=DB.get('plans',[]).map(p=>`<div class='glass p-4 rounded mb-2'>💳 ${p.nome} — R$ ${p.valor}</div>`).join('')}
+
+/* FINANCEIRO */
+function finPage(){return `<button onclick="pagarStripe(150)" class="bg-green-600 px-4 py-2 rounded mb-4">💳 Cobrar Mensalidade</button><div id='listF'></div>`}
+function listFin(){listF.innerHTML=DB.get('fin',[]).map(f=>`<div class='glass p-4 rounded mb-2'>💰 ${f.aluno} — R$ ${f.valor}</div>`).join('')}
+
+/* 💳 PAGAMENTO STRIPE */
+function pagarStripe(valor){
+alert("Pagamento real ativado após configurar Stripe");
+}
+
+/* 🔥 FIREBASE SAVE */
+async function salvarOnline(col,dados){
+await firestore.collection(col).add(dados);
+}
+
+/* PERFIL PROFISSIONAL */
+function perfilPage(){return `
+<div class='max-w-4xl mx-auto space-y-8'>
+
+<!-- CAPA + FOTO -->
+<div class='glass rounded-3xl overflow-hidden'>
+<div class='h-40 bg-gradient-to-r from-indigo-600 to-blue-600'></div>
+<div class='p-8 -mt-20 flex items-end gap-6'>
+<div class='relative'>
+<img id='avatarImg' class='w-36 h-36 rounded-full border-4 border-slate-900 object-cover shadow-xl'>
+<label class='absolute bottom-2 right-2 bg-indigo-600 p-2 rounded-full cursor-pointer hover:scale-110 transition'>
+<i class="fa fa-camera text-sm"></i>
+<input type='file' accept='image/*' onchange='trocarFoto(event)' hidden>
+</label>
+</div>
+<div>
+<h2 id='nomePerfil' class='text-3xl font-bold'></h2>
+<p class='text-slate-400'>Administrador da Rede</p>
+<p class='text-slate-500 text-sm'>ID do Usuário: <span id='idPerfil'></span></p>
+</div>
+</div>
+</div>
+
+<!-- INFORMAÇÕES -->
+<div class='grid md:grid-cols-2 gap-8'>
+
+<div class='glass p-6 rounded-2xl space-y-4'>
+<h3 class='text-xl font-bold flex items-center gap-2'><i class="fa fa-user"></i> Informações Pessoais</h3>
+<input id='p_nome' class='w-full p-3 rounded-lg text-black' placeholder='Nome'>
+<input id='p_email' class='w-full p-3 rounded-lg text-black' placeholder='Email'>
+<select id='p_cargo' class='w-full p-3 rounded-lg text-black'>
+<option>Administrador</option>
+<option>Gerente</option>
+<option>Recepcionista</option>
+<option>Personal Trainer</option>
+</select>
+<button onclick='salvarPerfil()' class='w-full bg-indigo-600 py-3 rounded-lg font-bold hover:scale-105 transition'>Salvar Alterações</button>
+</div>
+
+<div class='glass p-6 rounded-2xl space-y-4'>
+<h3 class='text-xl font-bold flex items-center gap-2'><i class="fa fa-shield"></i> Segurança da Conta</h3>
+<input id='p_senha' type='password' class='w-full p-3 rounded-lg text-black' placeholder='Nova Senha'>
+<input id='p_senha2' type='password' class='w-full p-3 rounded-lg text-black' placeholder='Confirmar Nova Senha'>
+<button onclick='trocarSenha()' class='w-full bg-red-600 py-3 rounded-lg font-bold hover:scale-105 transition'>Alterar Senha</button>
+
+<div class='border-t border-white/10 pt-4'>
+<p class='text-sm text-slate-400 mb-2'>Sessão</p>
+<button onclick='logout()' class='w-full bg-slate-700 py-2 rounded-lg hover:bg-slate-600'>Encerrar Sessão</button>
+</div>
+</div>
+
+</div>
+
+<!-- ESTATÍSTICAS -->
+<div class='glass p-6 rounded-2xl'>
+<h3 class='text-xl font-bold mb-6 flex items-center gap-2'><i class="fa fa-chart-line"></i> Estatísticas da Conta</h3>
+<div class='grid md:grid-cols-4 gap-6 text-center'>
+${miniCard('Unidades',DB.get('units',[]).length)}
+${miniCard('Alunos',DB.get('students',[]).length)}
+${miniCard('Planos',DB.get('plans',[]).length)}
+${miniCard('Receita','R$ '+DB.get('fin',[]).reduce((a,b)=>a+b.valor,0))}
+</div>
+</div>
+
+</div>`}
+
+function miniCard(t,v){
+return `<div class='bg-white/5 p-4 rounded-xl'>
+<p class='text-slate-400 text-sm'>${t}</p>
+<h4 class='text-2xl font-bold mt-1'>${v}</h4>
+</div>`
+}
+
+function loadPerfil(){
+nomePerfil.innerText=user.nome;
+idPerfil.innerText=user.id;
+p_nome.value=user.nome;
+p_email.value=user.email;
+avatarImg.src=user.avatar||'https://i.imgur.com/6VBx3io.png';
+}
+
+/* SALVAR PERFIL */
+function salvarPerfil(){
+let users=DB.get('users',[]);
+let u=users.find(x=>x.id===user.id);
+u.nome=p_nome.value;
+u.email=p_email.value;
+DB.set('users',users);
+user=u;
+nomePerfil.innerText=user.nome;
+alert('Perfil atualizado com sucesso!');
+}
+
+/* TROCAR SENHA */
+function trocarSenha(){
+if(p_senha.value.length<4) return alert('Senha muito curta');
+if(p_senha.value!==p_senha2.value) return alert('Senhas não coincidem');
+let users=DB.get('users',[]);
+let u=users.find(x=>x.id===user.id);
+u.senha=p_senha.value;
+DB.set('users',users);
+alert('Senha alterada com sucesso!');
+}
+
+/* TROCAR FOTO */
+function trocarFoto(e){
+const file=e.target.files[0];
+const reader=new FileReader();
+reader.onload=function(ev){
+let users=DB.get('users',[]);
+let u=users.find(x=>x.id===user.id);
+u.avatar=ev.target.result;
+DB.set('users',users);
+user=u;
+avatarImg.src=u.avatar;
+alert('Foto atualizada!');
+};
+reader.readAsDataURL(file);
+}
+
+/* AUTO LOGIN */
+(function(){
+const s=DB.get('session',null);
+if(s){
+user=DB.get('users',[]).find(u=>u.id==s);
+loginPage.classList.add('hidden');
+app.classList.remove('hidden');
+nav('dash');
+}
+})();
+
+/* 📱 PWA */
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}
+</script>
+
+</body>
+</html>
